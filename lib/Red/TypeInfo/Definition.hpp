@@ -205,7 +205,7 @@ inline void AssignReturnValue(R* aRetValue, rtti::IType* aRetValueType,
 
 template<auto AFunction>
 requires IsFunctionPtr<decltype(AFunction)>
-inline ScriptingFunction_t<void*> MakeNativeFunction()
+inline NativeFunction<void*> MakeNativeFunction()
 {
     using F = decltype(AFunction);
     using C = typename FunctionPtr<F>::context_type;
@@ -248,12 +248,12 @@ inline ScriptingFunction_t<void*> MakeNativeFunction()
        }
     };
 
-    return reinterpret_cast<ScriptingFunction_t<void*>>(+f);
+    return reinterpret_cast<NativeFunction<void*>>(+f);
 }
 
 template<auto AProperty>
 requires IsPropertyPtr<decltype(AProperty)>
-inline ScriptingFunction_t<void*> MakeNativeGetter()
+inline NativeFunction<void*> MakeNativeGetter()
 {
     using Property = decltype(AProperty);
     using Context = typename Detail::PropertyPtr<Property>::context_type;
@@ -267,7 +267,7 @@ inline ScriptingFunction_t<void*> MakeNativeGetter()
         AssignReturnValue(&(aContext->*AProperty), s_retType, aRet, aRetType);
     };
 
-    return reinterpret_cast<ScriptingFunction_t<void*>>(+f);
+    return reinterpret_cast<NativeFunction<void*>>(+f);
 }
 
 template<typename T>
@@ -525,7 +525,7 @@ public:
     CClassFunction* AddFunction(NativeFunctionPtr<TContext, TRet, TRetType> aFunc, const char* aName,
                                 CBaseFunction::Flags aFlags = {})
     {
-        auto* ptr = reinterpret_cast<ScriptingFunction_t<TRet*>>(aFunc);
+        auto* ptr = reinterpret_cast<NativeFunction<TRet*>>(aFunc);
 
         if constexpr (std::is_same_v<TContext, IScriptable>)
         {
@@ -978,7 +978,7 @@ public:
     CGlobalFunction* AddFunction(NativeFunctionPtr<TContext, TRet, TRetType> aFunc, const char* aName,
                                  CBaseFunction::Flags aFlags = {})
     {
-        auto* ptr = reinterpret_cast<ScriptingFunction_t<TRet*>>(aFunc);
+        auto* ptr = reinterpret_cast<NativeFunction<TRet*>>(aFunc);
         auto* func = CGlobalFunction::Create(aName, aName, ptr);
 
         func->flags = aFlags;
@@ -1021,7 +1021,7 @@ template<typename TSystem>
 struct SystemBuilder
 {
     static inline void ScriptGetter(Red::IScriptable* aContext, Red::CStackFrame* aFrame,
-                                    Red::Handle<Red::IScriptable>* aRet, int64_t)
+                                    Red::Handle<Red::IScriptable>* aRet, const Red::rtti::IType*)
     {
         constexpr uint8_t ParamEndOp = 38;
 
