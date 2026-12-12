@@ -1,0 +1,89 @@
+name: Build and release
+
+# Builds Codeware with xmake and packages it with the repo's own script (tools/dist/package-mod.ps1).
+# - A push to a maintained branch, or a manual run: the zips are kept as a build artifact.
+# - A published GitHub release: the zips are also attached to that release.
+# The version in the zip's name comes from set_version in xmake.lua; a release's tag must be "v" plus that version.
+
+on:
+  push:
+    branches:
+      - patch-*
+      - edge
+    paths:
+      - src/**
+      - lib/**
+      - scripts/**
+      - vendor/**
+      - xmake.lua
+      - tools/dist/**
+      - .github/workflows/release.yml
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Build ${{ github.ref_name }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Set up xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: latest
+
+      - name: Configure
+        run: xmake f -p windows -a x64 -m release -y
+
+      - name: Build
+        run: xmake -y
+
+      - name: Package
+        shell: pwsh
+        run: ./tools/dist/package-mod.ps1 -ReleaseBin "build/windows/x64/release/Codeware.dll"
+
+      - name: Check the packages
+        shell: pwsh
+        run: |
+          $version = & ./tools/dist/steps/get-version.ps1
+          $zip = "build/dist/Codeware-$version.zip"
+          $pdb = "build/dist/Codeware-$version-pdb.zip"
+          foreach ($f in $zip, $pdb) {
+            if (-not (Test-Path $f) -or (Get-Item $f).Length -eq 0) { throw "Missing or empty package: $f" }
+          }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $names = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip)).Entries.FullName
+          if ($names -notcontains "red4ext/plugins/Codeware/Codeware.dll") { throw "Codeware.dll is not in $zip" }
+          if ($names | Where-Object { $_ -match '\\' }) { throw "Entry names with backslashes in $zip" }
+          Get-FileHash -Algorithm SHA256 $zip, $pdb | Format-List
+          Add-Content -LiteralPath $env:GITHUB_ENV -Encoding UTF8 -Value "PACKAGE_VERSION=$version"
+
+      - name: Keep the packages as a build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: Codeware-${{ env.PACKAGE_VERSION }}-${{ github.sha }}
+          path: build/dist/*.zip
+          if-no-files-found: error
+
+      - name: Check the release's tag against the version
+        if: github.event_name == 'release'
+        shell: pwsh
+        run: |
+          if ("${{ github.event.release.tag_name }}" -ne "v${env:PACKAGE_VERSION}") {
+            throw "The release's tag is ${{ github.event.release.tag_name }} but xmake.lua builds version ${env:PACKAGE_VERSION}. Set the version in xmake.lua, or tag the release v${env:PACKAGE_VERSION}."
+          }
+
+      - name: Attach the packages to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" (Get-ChildItem build/dist/*.zip).FullName --clobber --repo "${{ github.repository }}"
